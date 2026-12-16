@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>VulnScan Lite - Passive Web Vulnerability Scanner</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+  <!-- Required Legal & Ethical Disclaimer Banner -->
+  <div class="bg-amber-900/80 border-b border-amber-600 text-amber-100 px-4 py-2.5 text-center text-sm font-medium">
+    ⚠️ Disclaimer: Only scan websites you own or have explicit authorization to test. This tool performs passive analysis only.
+  </div>
+
+  <div class="max-w-4xl mx-auto p-6 md:p-8">
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between mb-6">
+      <div>
+        <h1 class="text-3xl font-bold text-cyan-400">VulnScan Lite</h1>
+        <p class="text-slate-400 text-sm">On-Demand Passive DAST Security Auditor (Headers • SSL/TLS • CMS)</p>
+      </div>
+    </div>
+
+    <!-- URL Input Form -->
+    <div class="bg-slate-900 border border-slate-800 p-6 rounded-xl mb-6">
+      <label class="block text-sm font-semibold text-slate-300 mb-2">Enter Target Website URL</label>
+      <div class="flex flex-col sm:flex-row gap-3">
+        <input type="text" id="urlInput" placeholder="e.g., example.com or https://render.com"
+               class="flex-1 px-4 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-slate-100 focus:outline-none focus:border-cyan-500">
+        <button onclick="triggerScan()" id="scanBtn"
+                class="px-6 py-2.5 bg-cyan-600 hover:bg-cyan-500 rounded-lg font-semibold transition">
+          Run Passive Scan
+        </button>
+      </div>
+      <p id="statusText" class="hidden mt-3 text-sm text-cyan-300 font-mono"></p>
+    </div>
+
+    <!-- Health Report Card -->
+    <div id="reportSection" class="hidden space-y-6">
+      <div class="bg-slate-900 border border-slate-800 p-6 rounded-xl flex flex-col sm:flex-row items-center justify-between gap-6">
+        <div class="flex items-center gap-6">
+          <!-- Visual SVG Gauge Chart -->
+          <div class="relative w-28 h-28 flex items-center justify-center">
+            <svg class="w-28 h-28 transform -rotate-90">
+              <circle cx="56" cy="56" r="46" stroke="#1e293b" stroke-width="10" fill="transparent" />
+              <circle id="gaugeRing" cx="56" cy="56" r="46" stroke="#22d3ee" stroke-width="10" fill="transparent"
+                      stroke-dasharray="289" stroke-dashoffset="289" stroke-linecap="round" />
+            </svg>
+            <div class="absolute text-center">
+              <span id="scoreNum" class="text-2xl font-bold block">0</span>
+              <span class="text-xs text-slate-400">/ 100</span>
+            </div>
+          </div>
+          <div>
+            <span class="text-xs uppercase tracking-wider text-slate-400">Security Posture Grade</span>
+            <h2 id="gradeBadge" class="text-4xl font-extrabold text-emerald-400">A</h2>
+            <p id="scannedUrl" class="text-xs text-slate-400 mt-1 break-all"></p>
+          </div>
+        </div>
+        <a id="pdfDownloadBtn" href="#"
+           class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 rounded-lg font-semibold text-sm">
+          Download PDF Report
+        </a>
+      </div>
+
+      <!-- Failed Checks & Remediation -->
+      <div class="bg-slate-900 border border-slate-800 p-6 rounded-xl">
+        <h3 class="text-lg font-semibold text-rose-400 mb-3">Failed Checks &amp; How to Fix</h3>
+        <div id="failedList" class="space-y-3"></div>
+      </div>
+
+      <!-- Passed Checks -->
+      <div class="bg-slate-900 border border-slate-800 p-6 rounded-xl">
+        <h3 class="text-lg font-semibold text-emerald-400 mb-3">Passed Security Checks</h3>
+        <div id="passedList" class="space-y-2"></div>
+      </div>
+    </div>
+
+    <!-- Scan History -->
+    <div class="mt-8 bg-slate-900 border border-slate-800 p-6 rounded-xl">
+      <h3 class="text-base font-semibold text-slate-300 mb-3">Recent Scan History</h3>
+      <div id="historyList" class="text-sm text-slate-400">No scans run in this session yet.</div>
+    </div>
+  </div>
+
+  <script>
+    let pollTimer = null;
+
+    async function triggerScan() {
+      const url = document.getElementById("urlInput").value.trim();
+      if (!url) return alert("Please enter a website URL first.");
+
+      const btn = document.getElementById("scanBtn");
+      const statusText = document.getElementById("statusText");
+      btn.disabled = true;
+      btn.textContent = "Scanning...";
+      statusText.classList.remove("hidden");
+      statusText.textContent = "Queued passive scan job...";
+
+      const res = await fetch("/api/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url })
+      });
+
+      if (!res.ok) {
+        const err = await res.json();
+        statusText.textContent = "Error: " + (err.detail || "Scan failed");
+        btn.disabled = false;
+        btn.textContent = "Run Passive Scan";
+        return;
+      }
+
+      const data = await res.json();
+      pollStatus(data.job_id);
+    }
+
+    // Poll GET /api/scan/:id/status every 2 seconds as specified
+    function pollStatus(jobId) {
+      pollTimer = setInterval(async () => {
+        const res = await fetch(`/api/scan/${jobId}/status`);
+        const job = await res.json();
+        document.getElementById("statusText").textContent = `Job [${jobId}] Status: ${job.status.toUpperCase()}...`;
+
+        if (job.status === "completed") {
+          clearInterval(pollTimer);
+          document.getElementById("scanBtn").disabled = false;
+          document.getElementById("scanBtn").textContent = "Run Passive Scan";
+          document.getElementById("statusText").classList.add("hidden");
+          renderReport(jobId, job.result);
+          loadHistory();
+        } else if (job.status === "failed") {
+          clearInterval(pollTimer);
+          document.getElementById("scanBtn").disabled = false;
+          document.getElementById("scanBtn").textContent = "Run Passive Scan";
+          document.getElementById("statusText").textContent = "Scan Failed: " + job.error;
+        }
+      }, 2000);
+    }
+
+    function renderReport(jobId, r) {
+      document.getElementById("reportSection").classList.remove("hidden");
+      document.getElementById("scoreNum").textContent = r.score;
+      document.getElementById("gradeBadge").textContent = `Grade: ${r.grade}`;
+      document.getElementById("scannedUrl").textContent = r.url;
+      document.getElementById("pdfDownloadBtn").href = `/api/scan/${jobId}/pdf`;
+
+      // Update SVG gauge ring (circumference = 289)
+      const offset = 289 - (289 * r.score) / 100;
+      document.getElementById("gaugeRing").style.strokeDashoffset = offset;
+
+      const failedEl = document.getElementById("failedList");
+      failedEl.innerHTML = r.failed.length === 0
+        ? `<p class="text-sm text-emerald-400">Zero issues detected! All passive checks passed.</p>`
+        : r.failed.map(f => `
+            <div class="p-3 bg-slate-950 border border-rose-900/60 rounded-lg">
+              <div class="text-xs text-rose-400 font-semibold">${f.module}</div>
+              <div class="font-medium text-slate-100">${f.check}</div>
+              <div class="mt-1 text-xs text-cyan-300 font-mono bg-slate-900 p-2 rounded">How to Fix: ${f.fix}</div>
+            </div>`).join("");
+
+      const passedEl = document.getElementById("passedList");
+      passedEl.innerHTML = r.passed.map(p => `
+        <div class="p-3 bg-slate-950 border border-emerald-900/40 rounded-lg flex justify-between items-center">
+          <div>
+            <span class="text-xs text-emerald-400 font-semibold">${p.module}:</span>
+            <span class="text-sm text-slate-200">${p.check}</span>
+            <div class="text-xs text-slate-400">${p.detail}</div>
+          </div>
+          <span class="text-xs px-2 py-1 bg-emerald-950 text-emerald-400 rounded">PASS</span>
+        </div>`).join("");
+    }
+
+    async function loadHistory() {
+      const res = await fetch("/api/history");
+      const data = await res.json();
+      if (!data.history.length) return;
+      document.getElementById("historyList").innerHTML = data.history.map(h => `
+        <div class="flex justify-between py-1.5 border-b border-slate-800 last:border-0">
+          <span class="text-slate-200 truncate max-w-xs">${h.url}</span>
+          <span class="font-mono text-cyan-400">Score: ${h.score}/100 (${h.grade})</span>
+        </div>`).join("");
+    }
+  </script>
+</body>
+</html>
