@@ -39,7 +39,7 @@ def execute_scan_job(job_id: str, url: str):
 
 @app.get("/", response_class=HTMLResponse)
 async def home(request: Request):
-    return templates.TemplateResponse("index.html", {"request": request})
+    return templates.TemplateResponse(request=request, name="index.html")
 
 @app.post("/api/scan")
 async def start_scan(payload: ScanRequest, background_tasks: BackgroundTasks, request: Request):
